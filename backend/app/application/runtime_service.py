@@ -3,8 +3,8 @@ from __future__ import annotations
 from collections import defaultdict
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session, selectinload
 
 from app.application.irrigation_projection_service import IrrigationProjectionService
 from app.application.weather_service import WeatherService
@@ -321,15 +321,38 @@ class RuntimeService:
     def _load_runs_by_zone(self, zone_ids: list[int]) -> dict[int, list[orm.WateringRun]]:
         if not zone_ids:
             return {}
-        runs = list(
+        active_statuses = [RunStatus.PLANNED.value, RunStatus.RUNNING.value]
+        current_runs = list(
             self.session.scalars(
                 select(orm.WateringRun)
+                .options(selectinload(orm.WateringRun.weather_decisions))
                 .where(orm.WateringRun.zone_id.in_(zone_ids))
+                .where(orm.WateringRun.status.in_(active_statuses))
+                .order_by(orm.WateringRun.created_at.desc())
+            )
+        )
+        latest_finished_run_ids = (
+            select(
+                orm.WateringRun.id.label("run_id"),
+                func.row_number()
+                .over(partition_by=orm.WateringRun.zone_id, order_by=orm.WateringRun.created_at.desc())
+                .label("rank"),
+            )
+            .where(orm.WateringRun.zone_id.in_(zone_ids))
+            .where(orm.WateringRun.status.not_in(active_statuses))
+            .subquery()
+        )
+        finished_runs = list(
+            self.session.scalars(
+                select(orm.WateringRun)
+                .join(latest_finished_run_ids, orm.WateringRun.id == latest_finished_run_ids.c.run_id)
+                .options(selectinload(orm.WateringRun.weather_decisions))
+                .where(latest_finished_run_ids.c.rank == 1)
                 .order_by(orm.WateringRun.created_at.desc())
             )
         )
         grouped: dict[int, list[orm.WateringRun]] = defaultdict(list)
-        for run in runs:
+        for run in [*current_runs, *finished_runs]:
             grouped[run.zone_id].append(run)
         return grouped
 

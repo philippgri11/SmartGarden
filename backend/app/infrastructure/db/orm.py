@@ -39,6 +39,9 @@ class Zone(Base):
 
 class Schedule(Base):
     __tablename__ = "schedules"
+    __table_args__ = (
+        Index("ix_schedules_zone_active", "zone_id", "active"),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     zone_id: Mapped[int] = mapped_column(ForeignKey("zones.id", ondelete="CASCADE"), nullable=False)
@@ -64,6 +67,8 @@ class WateringRun(Base):
     __table_args__ = (
         UniqueConstraint("schedule_id", "scheduled_for", "scheduled_time", name="uq_watering_run_schedule_slot"),
         Index("ix_watering_runs_occurrence_key", "occurrence_key", unique=True),
+        Index("ix_watering_runs_zone_status_created", "zone_id", "status", "created_at"),
+        Index("ix_watering_runs_zone_created", "zone_id", "created_at"),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
@@ -94,6 +99,9 @@ class WateringRun(Base):
 
 class WeatherDecision(Base):
     __tablename__ = "weather_decisions"
+    __table_args__ = (
+        Index("ix_weather_decisions_run_checked", "watering_run_id", "checked_at"),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     watering_run_id: Mapped[int] = mapped_column(ForeignKey("watering_runs.id", ondelete="CASCADE"), nullable=False)
@@ -203,6 +211,10 @@ class GardenMap(Base):
 
 class ZoneMapShape(Base):
     __tablename__ = "zone_map_shapes"
+    __table_args__ = (
+        Index("ix_zone_map_shapes_map_id", "garden_map_id"),
+        Index("ix_zone_map_shapes_zone_id", "zone_id"),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     garden_map_id: Mapped[int] = mapped_column(ForeignKey("garden_maps.id", ondelete="CASCADE"), nullable=False)
