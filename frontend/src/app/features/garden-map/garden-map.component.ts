@@ -121,10 +121,10 @@ type MapViewport = { center: L.LatLng; zoom: number };
 
         <div class="map-toolbar-mobile">
           <div class="map-toolbar-mobile-main">
-            <button class="button secondary" type="button" (click)="showMobileMapTools.set(!showMobileMapTools())">
+            <button class="button secondary" type="button" (click)="toggleMobileMapTools()">
               {{ showMobileMapTools() ? 'Werkzeuge ausblenden' : 'Werkzeuge anzeigen' }}
             </button>
-            <button class="button secondary" type="button" (click)="showMapDetails.set(!showMapDetails())">
+            <button class="button secondary" type="button" (click)="toggleMapDetails()">
               {{ showMapDetails() ? 'Details ausblenden' : 'Details anzeigen' }}
             </button>
           </div>
@@ -139,10 +139,10 @@ type MapViewport = { center: L.LatLng; zoom: number };
 
         <section class="map-canvas">
           <div class="map-toolbar">
-            <button class="button secondary" type="button" (click)="showMapEditor.set(!showMapEditor())">
+            <button class="button secondary" type="button" (click)="toggleMapEditor()">
               {{ showMapEditor() ? 'Werkzeuge ausblenden' : 'Werkzeuge anzeigen' }}
             </button>
-            <button class="button secondary" type="button" (click)="showMapDetails.set(!showMapDetails())">
+            <button class="button secondary" type="button" (click)="toggleMapDetails()">
               {{ showMapDetails() ? 'Details ausblenden' : 'Details anzeigen' }}
             </button>
           </div>
@@ -258,6 +258,7 @@ export class GardenMapComponent implements OnInit {
   private drawControl?: L.Control;
   private pendingImageDataUrl: string | null = null;
   private renderedMapKey: string | null = null;
+  private renderedImageKey: string | null = null;
   private interactionMode: MapInteractionMode = 'idle';
   private pendingRenderView: GardenMapView | null = null;
 
@@ -359,7 +360,6 @@ export class GardenMapComponent implements OnInit {
           { emitEvent: false }
         );
       });
-    this.reload$.next();
   }
 
   private initializeMap(): void {
@@ -522,6 +522,21 @@ export class GardenMapComponent implements OnInit {
     this.map?.zoomOut();
   }
 
+  toggleMapEditor(): void {
+    this.showMapEditor.update((visible) => !visible);
+    this.recenterMapAfterLayoutChange();
+  }
+
+  toggleMapDetails(): void {
+    this.showMapDetails.update((visible) => !visible);
+    this.recenterMapAfterLayoutChange();
+  }
+
+  toggleMobileMapTools(): void {
+    this.showMobileMapTools.update((visible) => !visible);
+    this.recenterMapAfterLayoutChange();
+  }
+
   private renderMap(view: GardenMapView): void {
     if (!this.map) {
       return;
@@ -534,24 +549,10 @@ export class GardenMapComponent implements OnInit {
     const shouldFitBounds = this.renderedMapKey !== mapKey;
     const viewport = shouldFitBounds ? null : this.captureMapViewport();
     this.renderedMapKey = mapKey;
-    this.clearMapCanvas();
+    this.clearShapeCanvas();
     const bounds = L.latLngBounds([0, 0], [view.map.height, view.map.width]);
     this.map.setMaxBounds(bounds);
-    if (view.map.image_url) {
-      this.imageOverlay = L.imageOverlay(view.map.image_url, bounds);
-      this.imageOverlay.on('load', () => {
-        this.map?.invalidateSize();
-        this.applyMapViewport(bounds, shouldFitBounds, viewport);
-      });
-      this.imageOverlay.on('error', () => {
-        this.mapError.set('Das Gartenbild konnte nicht geladen werden.');
-      });
-      this.imageOverlay.addTo(this.map);
-    } else if (shouldFitBounds) {
-      this.map.fitBounds(bounds, { padding: [20, 20] });
-    } else {
-      this.restoreMapViewport(viewport);
-    }
+    this.syncImageOverlay(view, bounds, shouldFitBounds, viewport);
     const nextSelectedId = this.selectedShape()?.id ?? null;
     this.selectedShape.set(null);
 
@@ -573,7 +574,10 @@ export class GardenMapComponent implements OnInit {
       });
       layer.on('click', () => {
         this.selectedShape.set(shape);
-        this.showMapDetails.set(true);
+        if (!this.showMapDetails()) {
+          this.showMapDetails.set(true);
+          this.recenterMapAfterLayoutChange();
+        }
       });
       if (shape.id === nextSelectedId) {
         this.selectedShape.set(shape);
@@ -583,6 +587,39 @@ export class GardenMapComponent implements OnInit {
       this.map?.invalidateSize();
       this.applyMapViewport(bounds, shouldFitBounds, viewport);
     }, 0);
+  }
+
+  private syncImageOverlay(view: GardenMapView, bounds: L.LatLngBounds, shouldFitBounds: boolean, viewport: MapViewport | null): void {
+    const map = this.map;
+    if (!map) {
+      return;
+    }
+    const imageKey = this.mapViewKey(view);
+    if (this.renderedImageKey === imageKey) {
+      return;
+    }
+    if (this.map && this.imageOverlay) {
+      this.map.removeLayer(this.imageOverlay);
+    }
+    this.imageOverlay = undefined;
+    this.renderedImageKey = imageKey;
+    if (!view.map.image_url) {
+      if (shouldFitBounds) {
+        map.fitBounds(bounds, { padding: [20, 20] });
+      } else {
+        this.restoreMapViewport(viewport);
+      }
+      return;
+    }
+    this.imageOverlay = L.imageOverlay(view.map.image_url, bounds);
+    this.imageOverlay.on('load', () => {
+      this.map?.invalidateSize();
+      this.applyMapViewport(bounds, shouldFitBounds, viewport);
+    });
+    this.imageOverlay.on('error', () => {
+      this.mapError.set('Das Gartenbild konnte nicht geladen werden.');
+    });
+    this.imageOverlay.addTo(map);
   }
 
   private beginMapInteraction(mode: MapInteractionMode): void {
@@ -639,6 +676,25 @@ export class GardenMapComponent implements OnInit {
     this.restoreMapViewport(viewport);
   }
 
+  private recenterMapAfterLayoutChange(): void {
+    const map = this.map;
+    if (!map) {
+      return;
+    }
+    const center = map.getCenter();
+    const zoom = map.getZoom();
+    const recenter = () => {
+      map.invalidateSize({ animate: false, pan: false });
+      map.setView(center, zoom, { animate: false });
+    };
+    if (typeof window !== 'undefined' && 'requestAnimationFrame' in window) {
+      window.requestAnimationFrame(recenter);
+      window.setTimeout(recenter, 80);
+      return;
+    }
+    setTimeout(recenter, 0);
+  }
+
   private mapViewKey(view: GardenMapView): string {
     return [
       view.map.id,
@@ -649,12 +705,17 @@ export class GardenMapComponent implements OnInit {
   }
 
   private clearMapCanvas(): void {
-    this.drawnItems.clearLayers();
-    this.layerByShapeId.clear();
+    this.clearShapeCanvas();
     if (this.map && this.imageOverlay) {
       this.map.removeLayer(this.imageOverlay);
     }
     this.imageOverlay = undefined;
+    this.renderedImageKey = null;
+  }
+
+  private clearShapeCanvas(): void {
+    this.drawnItems.clearLayers();
+    this.layerByShapeId.clear();
   }
 
   private resolveStyle(shape: ZoneMapShapeView): L.PathOptions {

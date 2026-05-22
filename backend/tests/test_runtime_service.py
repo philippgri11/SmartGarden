@@ -185,3 +185,47 @@ def test_runtime_next_watering_uses_sequenced_projection(db_session, monkeypatch
     terrace = next(area for area in areas if area["name"] == "Terrasse")
     assert terrace["next_watering_at"].time().hour == 5
     assert terrace["next_watering_at"].time().minute == 42
+
+
+def test_runtime_loads_only_relevant_runs_per_zone(db_session) -> None:
+    zone = Zone(
+        name="Teich",
+        gpio_chip="/dev/gpiochip0",
+        gpio_line=1,
+        active=True,
+        default_manual_duration_minutes=5,
+        max_duration_minutes=30,
+        weather_enabled=False,
+    )
+    db_session.add(zone)
+    db_session.flush()
+    base_time = datetime(2026, 5, 22, 6, 0, tzinfo=UTC)
+    historical_runs = [
+        WateringRun(
+            zone_id=zone.id,
+            trigger_type="scheduled",
+            source_type="adaptive_rule",
+            status=RunStatus.COMPLETED.value,
+            requested_duration_minutes=4,
+            started_at=base_time - timedelta(minutes=index + 2),
+            finished_at=base_time - timedelta(minutes=index + 1),
+            created_at=base_time - timedelta(minutes=index + 2),
+        )
+        for index in range(80)
+    ]
+    queued_run = WateringRun(
+        zone_id=zone.id,
+        trigger_type="scheduled",
+        source_type="adaptive_rule",
+        status=RunStatus.PLANNED.value,
+        requested_duration_minutes=4,
+        created_at=base_time,
+    )
+    db_session.add_all([*historical_runs, queued_run])
+    db_session.commit()
+
+    runs_by_zone = RuntimeService(db_session, TEST_SETTINGS)._load_runs_by_zone([zone.id])
+
+    zone_runs = runs_by_zone[zone.id]
+    assert [run.status for run in zone_runs] == [RunStatus.PLANNED.value, RunStatus.COMPLETED.value]
+    assert zone_runs[1].created_at == base_time - timedelta(minutes=2)

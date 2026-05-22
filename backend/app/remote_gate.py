@@ -1,8 +1,6 @@
 from __future__ import annotations
 
 import hmac
-import json
-import re
 from typing import Any
 
 import httpx
@@ -16,15 +14,7 @@ from app.logging_config import configure_logging
 settings = get_settings()
 configure_logging(settings)
 
-app = FastAPI(title="SmartGarden Remote Gate", version="0.1.0")
-
-ZONE_START_RE = re.compile(r"^/api/zones/(?P<zone_id>\d+)/start$")
-ZONE_STOP_RE = re.compile(r"^/api/zones/(?P<zone_id>\d+)/stop$")
-ZONE_ITEM_RE = re.compile(r"^/api/zones/(?P<zone_id>\d+)$")
-SCHEDULE_ITEM_RE = re.compile(r"^/api/schedules/(?P<schedule_id>\d+)$")
-MAP_ITEM_RE = re.compile(r"^/api/maps/(?P<map_id>\d+)$")
-MAP_VIEW_RE = re.compile(r"^/api/maps/(?P<map_id>\d+)/view$")
-MAP_SHAPE_ITEM_RE = re.compile(r"^/api/maps/shapes/(?P<shape_id>\d+)$")
+app = FastAPI(title="SmartGarden Remote Gate", version="0.1.0", docs_url=None, redoc_url=None, openapi_url=None)
 
 HOP_BY_HOP_HEADERS = {
     "connection",
@@ -38,7 +28,6 @@ HOP_BY_HOP_HEADERS = {
     "host",
 }
 
-ZONE_HARDWARE_FIELDS = {"gpio_chip", "gpio_line"}
 REMOTE_ACCESS_JWT_HEADER = "X-SmartGarden-Access-Jwt"
 REMOTE_ACCESS_SERVICE_TOKEN_HEADER = "X-SmartGarden-Access-Service-Token-Id"
 REMOTE_PAGES_PROXY_HEADER = "X-SmartGarden-Pages-Proxy-Id"
@@ -142,112 +131,15 @@ def has_valid_service_token_pair(service_token_id: str | None, service_token_sec
     return hmac.compare_digest(service_token_id, expected_id) and hmac.compare_digest(service_token_secret, expected_secret)
 
 
-async def decide_request(request: Request, path: str) -> GateDecision:
-    method = request.method.upper()
-
+async def decide_request(_: Request, path: str) -> GateDecision:
     if not path.startswith("/api/"):
-        return GateDecision(False, "Only API requests are accepted by the remote gate.", status.HTTP_404_NOT_FOUND)
-
-    if method == "GET" and is_remote_read_path(path):
-        return GateDecision(True)
-
-    if method == "POST" and ZONE_START_RE.match(path):
-        return await decide_zone_start(request)
-
-    if method == "POST" and (ZONE_STOP_RE.match(path) or path == "/api/watering/stop-all"):
-        return GateDecision(True)
-
-    if method == "POST" and path == "/api/watering/run-all":
-        if settings.remote_gate_allow_run_all:
-            return GateDecision(True)
-        return GateDecision(False, "Remote Gesamtbewässerung ist deaktiviert. Nutze einzelne Bereiche oder Stop.", status.HTTP_403_FORBIDDEN)
-
-    if method == "POST" and path in {"/api/system/pause", "/api/system/clear-pause", "/api/system/winter-mode"}:
-        return GateDecision(True)
-
-    if method == "POST" and path == "/api/system/release-safety-stop":
-        return GateDecision(True)
-
-    if method == "PUT" and ZONE_ITEM_RE.match(path):
-        return await strip_zone_hardware_fields(request)
-
-    if method in {"POST", "PUT", "DELETE"} and is_remote_edit_path(method, path):
-        return GateDecision(True)
-
-    return GateDecision(False, f"Remote action not allowed: {method} {path}", status.HTTP_403_FORBIDDEN)
-
-
-def is_remote_read_path(path: str) -> bool:
-    exact = {
-        "/api/runtime",
-        "/api/system/runtime",
-        "/api/system/summary",
-        "/api/system/pods",
-        "/api/zones",
-        "/api/schedules",
-        "/api/schedules/projection",
-        "/api/watering/runs",
-        "/api/settings",
-        "/api/gpio/events",
-        "/api/maps",
-    }
-    return (
-        path in exact
-        or MAP_VIEW_RE.match(path) is not None
-    )
-
-
-def is_remote_edit_path(method: str, path: str) -> bool:
-    if path in {
-        "/api/zones/assistant/suggest",
-        "/api/zones/assistant/adaptive-plan",
-        "/api/zones/assistant/transcribe",
-        "/api/schedules",
-        "/api/maps",
-        "/api/maps/shapes",
-        "/api/settings",
-    }:
-        return True
-    if method == "POST" and re.match(r"^/api/zones/\d+/assistant/adjust$", path):
-        return True
-    return (
-        SCHEDULE_ITEM_RE.match(path) is not None
-        or MAP_ITEM_RE.match(path) is not None
-        or MAP_SHAPE_ITEM_RE.match(path) is not None
-    )
-
-
-async def decide_zone_start(request: Request) -> GateDecision:
-    payload = await read_json_object(request)
-    duration = payload.get("duration_minutes")
-    if not isinstance(duration, int):
-        return GateDecision(False, "Remote manual start requires duration_minutes.", status.HTTP_400_BAD_REQUEST)
-    if duration < 1:
-        return GateDecision(False, "Remote manual start duration must be positive.", status.HTTP_400_BAD_REQUEST)
-    if duration > settings.remote_gate_max_manual_duration_minutes:
         return GateDecision(
             False,
-            f"Remote manual start is limited to {settings.remote_gate_max_manual_duration_minutes} minutes.",
-            status.HTTP_403_FORBIDDEN,
+            "Only API requests are accepted by the remote gate.",
+            status_code=status.HTTP_404_NOT_FOUND,
         )
-    payload["reason"] = payload.get("reason") or "Remote manual start via Cloudflare Access"
-    return GateDecision(True, body=json.dumps(payload).encode("utf-8"))
 
-
-async def strip_zone_hardware_fields(request: Request) -> GateDecision:
-    payload = await read_json_object(request)
-    sanitized = {key: value for key, value in payload.items() if key not in ZONE_HARDWARE_FIELDS}
-    return GateDecision(True, body=json.dumps(sanitized).encode("utf-8"))
-
-
-async def read_json_object(request: Request) -> dict[str, Any]:
-    try:
-        payload = await request.json()
-    except json.JSONDecodeError as exc:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Request body must be JSON.") from exc
-    if not isinstance(payload, dict):
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Request body must be a JSON object.")
-    return payload
+    return GateDecision(True)
 
 
 async def forward_request(request: Request, path: str, body: bytes, identity: dict[str, Any]) -> Response:

@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import date, datetime, time
 
 from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from app.domain.models import RunSource, RunStatus, TriggerType, WeatherDecisionKind
 from app.infrastructure.db import orm
@@ -14,7 +14,12 @@ class ZoneRepository:
         self.session = session
 
     def list(self) -> list[orm.Zone]:
-        return list(self.session.scalars(select(orm.Zone).order_by(orm.Zone.id)))
+        stmt = (
+            select(orm.Zone)
+            .options(selectinload(orm.Zone.schedules), selectinload(orm.Zone.map_shapes))
+            .order_by(orm.Zone.id)
+        )
+        return list(self.session.scalars(stmt))
 
     def get(self, zone_id: int) -> orm.Zone | None:
         return self.session.get(orm.Zone, zone_id)

@@ -1,5 +1,3 @@
-import json
-
 from fastapi.testclient import TestClient
 from fastapi import Response
 
@@ -45,21 +43,13 @@ def test_remote_gate_allows_system_pod_status_read(monkeypatch):
     assert captured["path"] == "/api/system/pods"
 
 
-def test_remote_gate_limits_remote_manual_start(monkeypatch):
-    monkeypatch.setattr(remote_gate.settings, "remote_gate_max_manual_duration_minutes", 5)
-    with _client(monkeypatch) as client:
-        response = client.post("/api/zones/3/start", json={"duration_minutes": 8})
-
-    assert response.status_code == 403
-    assert "limited to 5 minutes" in response.json()["detail"]
-
-
-def test_remote_gate_strips_gpio_fields_from_zone_update(monkeypatch):
+def test_remote_gate_allows_full_api_control(monkeypatch):
     captured = {}
 
     async def fake_forward(request, path, body, identity):
-        captured["payload"] = json.loads(body.decode("utf-8"))
-        return Response(content=json.dumps(captured["payload"]), media_type="application/json")
+        captured["path"] = path
+        captured["body"] = body.decode("utf-8")
+        return Response(content=b'{"ok": true}', media_type="application/json")
 
     monkeypatch.setattr(remote_gate, "forward_request", fake_forward)
     with _client(monkeypatch) as client:
@@ -74,15 +64,39 @@ def test_remote_gate_strips_gpio_fields_from_zone_update(monkeypatch):
         )
 
     assert response.status_code == 200
-    assert captured["payload"] == {"name": "Terrasse", "active": True}
+    assert captured["path"] == "/api/zones/7"
+    assert '"gpio_chip":"/dev/gpiochip1"' in captured["body"]
+    assert '"gpio_line":23' in captured["body"]
 
 
-def test_remote_gate_blocks_run_all_by_default(monkeypatch):
+def test_remote_gate_allows_run_all(monkeypatch):
+    captured = {}
+
+    async def fake_forward(request, path, body, identity):
+        captured["path"] = path
+        return Response(content=b'{"ok": true}', media_type="application/json")
+
+    monkeypatch.setattr(remote_gate, "forward_request", fake_forward)
     with _client(monkeypatch) as client:
         response = client.post("/api/watering/run-all", json={})
 
-    assert response.status_code == 403
-    assert "Gesamtbewässerung" in response.json()["detail"]
+    assert response.status_code == 200
+    assert captured["path"] == "/api/watering/run-all"
+
+
+def test_remote_gate_blocks_non_api_requests(monkeypatch):
+    with _client(monkeypatch) as client:
+        response = client.get("/help")
+
+    assert response.status_code == 404
+    assert response.json()["detail"] == "Only API requests are accepted by the remote gate."
+
+
+def test_remote_gate_disables_builtin_docs(monkeypatch):
+    with _client(monkeypatch) as client:
+        response = client.get("/docs")
+
+    assert response.status_code == 404
 
 
 def test_remote_gate_allows_releasing_safety_stop(monkeypatch):
