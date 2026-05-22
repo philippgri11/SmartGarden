@@ -4,7 +4,7 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { combineLatest, map } from 'rxjs';
 
 import { ApiService } from '../../core/api.service';
-import { WateringRun, Zone } from '../../core/api.models';
+import { WateringRun, WeatherDecision, Zone, ZoneIrrigationRecommendation } from '../../core/api.models';
 import { UiPreferencesService } from '../../core/ui-preferences.service';
 import { AreaStatusBadgeComponent } from '../../shared/area-status-badge.component';
 import { ExpertSectionComponent } from '../../shared/expert-section.component';
@@ -67,6 +67,27 @@ interface HistoryRunView {
                 <div><span>Geprüft am</span><strong>{{ weatherDecision.checked_at ? (weatherDecision.checked_at | date: 'short') : 'Unbekannt' }}</strong></div>
                 <div><span>Prognose</span><strong>{{ weatherFacts(item.run) }}</strong></div>
                 <div><span>Entscheidung</span><strong>{{ weatherDecision.reason_human || weatherDecision.reason }}</strong></div>
+              </div>
+              <div class="water-balance" *ngIf="irrigationRecommendationFor(item.run) as recommendation">
+                <div class="water-balance-head">
+                  <div>
+                    <span class="muted">Wasserbilanz</span>
+                    <strong>{{ waterBalanceText(recommendation) }}</strong>
+                  </div>
+                  <div class="water-balance-values">
+                    <span>Wetter {{ waterBalanceWeatherPercent(recommendation) }} %</span>
+                    <span>Bewässerung {{ waterBalanceIrrigationPercent(recommendation) }} %</span>
+                  </div>
+                </div>
+                <div class="water-balance-bar" aria-hidden="true">
+                  <span class="water-balance-weather" [style.width.%]="waterBalanceWeatherPercent(recommendation)"></span>
+                  <span class="water-balance-irrigation" [style.width.%]="waterBalanceIrrigationPercent(recommendation)"></span>
+                </div>
+                <p class="muted water-balance-note">
+                  Geschätzter Bedarf {{ formatMm(recommendation.estimated_need_mm) }},
+                  wirksamer Regen {{ formatMm(recommendation.effective_rain_mm) }},
+                  Restbedarf {{ formatMm(recommendation.net_need_mm) }}.
+                </p>
               </div>
             </div>
           </app-expert-section>
@@ -199,7 +220,7 @@ export class HistoryComponent {
     return reason.includes('wetter') || reason.includes('regen') || reason.includes('adaptive irrigation');
   }
 
-  weatherDecisionFor(run: WateringRun) {
+  weatherDecisionFor(run: WateringRun): WeatherDecision | null {
     return run.weather_decisions[0] ?? null;
   }
 
@@ -224,15 +245,112 @@ export class HistoryComponent {
   }
 
   planningReason(run: WateringRun): string | null {
-    return run.planning_reason ?? run.reason ?? null;
+    const text = run.planning_reason ?? run.reason ?? null;
+    if (!text) {
+      return null;
+    }
+    return this.userFacingReason(text, 'planning');
   }
 
   executionReason(run: WateringRun): string | null {
-    return run.execution_reason ?? this.weatherDecisionFor(run)?.reason_human ?? null;
+    const text = run.execution_reason ?? this.weatherDecisionFor(run)?.reason_human ?? null;
+    if (!text) {
+      return null;
+    }
+    const readable = this.userFacingReason(text, 'execution');
+    return readable === this.planningReason(run) ? null : readable;
+  }
+
+  irrigationRecommendationFor(run: WateringRun): ZoneIrrigationRecommendation | null {
+    return this.weatherDecisionFor(run)?.irrigation_recommendation ?? null;
+  }
+
+  waterBalanceWeatherPercent(recommendation: ZoneIrrigationRecommendation): number {
+    return this.waterBalancePercent(recommendation.effective_rain_mm, recommendation.estimated_need_mm);
+  }
+
+  waterBalanceIrrigationPercent(recommendation: ZoneIrrigationRecommendation): number {
+    return Math.max(0, 100 - this.waterBalanceWeatherPercent(recommendation));
+  }
+
+  waterBalanceText(recommendation: ZoneIrrigationRecommendation): string {
+    const weather = this.waterBalanceWeatherPercent(recommendation);
+    const irrigation = this.waterBalanceIrrigationPercent(recommendation);
+    return `${weather} % Wetter, ${irrigation} % Bewässerung`;
+  }
+
+  formatMm(value: number): string {
+    return `${value.toFixed(1).replace('.', ',')} mm`;
   }
 
   private reasonText(run: WateringRun): string {
     return [run.planning_reason, run.execution_reason, run.reason].filter(Boolean).join(' ');
+  }
+
+  private userFacingReason(text: string, mode: 'planning' | 'execution'): string {
+    const normalized = text.trim();
+    if (!normalized) {
+      return '';
+    }
+    if (normalized === 'planned by scheduler') {
+      return 'Fester Zeitplan hat den Lauf vorbereitet.';
+    }
+    if (normalized === 'manual watering run started') {
+      return 'Manueller Start wurde ausgeführt.';
+    }
+    if (normalized === 'watering run started') {
+      return 'Bewässerung wurde gestartet.';
+    }
+    if (normalized.startsWith('zone profile adjusted duration:')) {
+      return this.formatGermanReasonText(normalized.replace('zone profile adjusted duration:', '').trim());
+    }
+    if (normalized.startsWith('zone profile overrides rain skip:')) {
+      return this.formatGermanReasonText(normalized.replace('zone profile overrides rain skip:', 'Zonenprofil überstimmt Regen-Stopp:').trim());
+    }
+    if (normalized.startsWith('zone profile skip:')) {
+      return this.formatGermanReasonText(normalized.replace('zone profile skip:', 'Zonenprofil pausiert Lauf:').trim());
+    }
+    if (normalized.startsWith('adaptive irrigation:')) {
+      const adaptiveText = normalized.replace('adaptive irrigation:', '').trim().replaceAll('Laeufen', 'Läufen');
+      const match = adaptiveText.match(/^Adaptiver Lauf geplant: (\d+) Minuten im Fenster ([0-9:]+)\./);
+      if (match) {
+        return `Adaptive Regel hat ${match[1]} Minuten im Fenster ${match[2]} geplant.`;
+      }
+      return this.formatGermanReasonText(adaptiveText);
+    }
+    if (normalized === 'winter mode activated') {
+      return 'Winterbetrieb wurde aktiviert.';
+    }
+    if (normalized === 'stop requested via api') {
+      return 'Stopp wurde über die App ausgelöst.';
+    }
+    if (normalized === 'emergency stop requested via api') {
+      return 'Safety-Stop wurde über die App ausgelöst.';
+    }
+    if (normalized === 'zone missing') {
+      return 'Der Bereich wurde nicht gefunden.';
+    }
+    if (normalized === 'zone inactive or missing') {
+      return 'Der Bereich ist inaktiv oder wurde nicht gefunden.';
+    }
+    return this.formatGermanReasonText(mode === 'planning' ? normalized : normalized);
+  }
+
+  private formatGermanReasonText(text: string): string {
+    return text
+      .replace(
+        /Der automatische Lauf wird von (\d+) auf \1 Minuten gesetzt\./g,
+        'Der automatische Lauf bleibt bei $1 Minuten.'
+      )
+      .replaceAll('Laeufen', 'Läufen')
+      .replace(/\b(\d+)\.(\d+)(?=\s*mm\b)/g, '$1,$2');
+  }
+
+  private waterBalancePercent(part: number, total: number): number {
+    if (!Number.isFinite(total) || total <= 0) {
+      return 0;
+    }
+    return Math.max(0, Math.min(100, Math.round((part / total) * 100)));
   }
 
   private duplicateStopKey(run: WateringRun): string | null {

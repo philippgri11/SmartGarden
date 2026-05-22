@@ -135,6 +135,11 @@ describe('HistoryComponent display helpers', () => {
       reason: 'Technisch',
       planning_reason: 'Geplant durch KI-Regel',
     }))).toBe('Geplant durch KI-Regel');
+    expect(instance.planningReason(run({ planning_reason: 'planned by scheduler' })))
+      .toBe('Fester Zeitplan hat den Lauf vorbereitet.');
+    expect(instance.planningReason(run({
+      planning_reason: 'adaptive irrigation: Adaptiver Lauf geplant: 7 Minuten im Fenster 05:30. Der automatische Lauf wird von 7 auf 7 Minuten gesetzt.',
+    }))).toBe('Adaptive Regel hat 7 Minuten im Fenster 05:30 geplant.');
     expect(instance.executionReason(run({
       reason: 'Technisch',
       weather_decisions: [{
@@ -146,5 +151,34 @@ describe('HistoryComponent display helpers', () => {
       }],
     }))).toBe('Regen reicht aus');
     expect(instance.executionReason(run({ execution_reason: 'Wetter erlaubt Start' }))).toBe('Wetter erlaubt Start');
+    expect(instance.executionReason(run({
+      execution_reason: 'zone profile adjusted duration: Der automatische Lauf wird von 5 auf 6 Minuten gesetzt.',
+    }))).toBe('Der automatische Lauf wird von 5 auf 6 Minuten gesetzt.');
+    expect(instance.executionReason(run({
+      execution_reason: 'zone profile adjusted duration: Grund ist ein geschätzter Netto-Wasserbedarf von 3.0 mm nach Regenanrechnung.',
+    }))).toBe('Grund ist ein geschätzter Netto-Wasserbedarf von 3,0 mm nach Regenanrechnung.');
+    expect(instance.executionReason(run({
+      execution_reason: 'zone profile adjusted duration: Der automatische Lauf wird von 7 auf 7 Minuten gesetzt. Grund ist ein geschätzter Netto-Wasserbedarf von 2.0 mm nach Regenanrechnung.',
+    }))).toBe('Der automatische Lauf bleibt bei 7 Minuten. Grund ist ein geschätzter Netto-Wasserbedarf von 2,0 mm nach Regenanrechnung.');
+  });
+
+  it('calculates the visible water balance from weather recommendations', () => {
+    const instance = component();
+    const recommendation = {
+      decision: 'allow' as const,
+      adjusted_duration_minutes: 6,
+      scheduled_duration_minutes: 5,
+      estimated_need_mm: 5,
+      effective_rain_mm: 2,
+      net_need_mm: 3,
+      multiplier: 1.2,
+      explanation: 'Test',
+      details: [],
+    };
+
+    expect(instance.waterBalanceWeatherPercent(recommendation)).toBe(40);
+    expect(instance.waterBalanceIrrigationPercent(recommendation)).toBe(60);
+    expect(instance.waterBalanceText(recommendation)).toBe('40 % Wetter, 60 % Bewässerung');
+    expect(instance.formatMm(2.25)).toBe('2,3 mm');
   });
 });

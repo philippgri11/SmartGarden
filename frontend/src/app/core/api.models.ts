@@ -166,6 +166,7 @@ export interface WeatherDecision {
   checked_at: string;
   precipitation_probability_max?: number | null;
   precipitation_sum_mm?: number | null;
+  irrigation_recommendation?: ZoneIrrigationRecommendation | null;
 }
 
 export interface WeatherOverview {
