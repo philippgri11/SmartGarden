@@ -150,6 +150,7 @@ def list_runs(db: Session = Depends(get_db), app_settings: Settings = Depends(ge
                     "checked_at": decision.checked_at,
                     "precipitation_probability_max": decision.precipitation_probability_max,
                     "precipitation_sum_mm": decision.precipitation_sum_mm,
+                    "irrigation_recommendation": (decision.raw_response or {}).get("irrigation_recommendation"),
                 }
                 for decision in run.weather_decisions
             ],

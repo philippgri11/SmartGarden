@@ -872,6 +872,61 @@ app-expert-section {
   color: var(--muted);
 }
 
+.water-balance {
+  display: grid;
+  gap: 10px;
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+
+.water-balance-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 14px;
+  align-items: flex-start;
+}
+
+.water-balance-head span,
+.water-balance-head strong {
+  display: block;
+}
+
+.water-balance-values {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+.water-balance-bar {
+  display: flex;
+  height: 14px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: rgba(101, 118, 103, 0.14);
+  border: 1px solid rgba(31, 122, 77, 0.14);
+}
+
+.water-balance-bar span {
+  min-width: 0;
+}
+
+.water-balance-weather {
+  background: #69a8ff;
+}
+
+.water-balance-irrigation {
+  background: var(--primary);
+}
+
+.water-balance-note {
+  margin: 0;
+  font-size: 0.92rem;
+}
+
 .weather-inline-summary {
   margin: 14px 0 0;
   padding: 13px 15px;
@@ -1969,6 +2024,14 @@ app-expert-section {
 
   .weather-analysis-grid {
     grid-template-columns: 1fr;
+  }
+
+  .water-balance-head {
+    display: grid;
+  }
+
+  .water-balance-values {
+    justify-content: flex-start;
   }
 
   .planning-summary {
